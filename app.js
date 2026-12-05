@@ -5,7 +5,7 @@ const tg = window.Telegram?.WebApp;
 const inTelegram = Boolean(tg?.initData);
 const $ = (id) => document.getElementById(id);
 const CHANNEL = "https://t.me/devochka_pridi";
-const PRIVATE = "https://t.me/+cD9_Zdz7rPs0MWNi"; // приватка 18+ (платная ссылка-подписка — заменить здесь)
+const PRIVATE = "https://t.me/+tDH-j5eFEvAyZGYy"; // приватка 18+, платная ссылка-подписка 250 ⭐/мес
 const MASTER = "https://devochka-pridi-master.devochka-pridi-master.workers.dev"; // адрес ИИ-мастера (Cloudflare Worker), пусто — новелла идёт без него
 if (inTelegram) { tg.ready(); tg.expand(); }
 
@@ -14,7 +14,7 @@ if (inTelegram && location.host.endsWith(".tgcloud.ai")) {
 	call = (name, input) => new Promise((ok, fail) => tg.Serverless.call(name, input, (err, res) => (err ? fail(err) : ok(res))));
 } else {
 	// движок рядом со страницей (сборка сайта кладёт его в engine/) или из исходников при локальном просмотре
-	const eng = await import("./engine/engine.js?v=f0d0c2b8").catch(() => import("../tgcloud/lib/engine.js"));
+	const eng = await import("./engine/engine.js?v=4c132036").catch(() => import("../tgcloud/lib/engine.js"));
 	const KEY = "week1";
 	const cloud = inTelegram && tg.isVersionAtLeast?.("6.9") ? tg.CloudStorage : null;
 	const parse = (v) => { try { return v ? JSON.parse(v) : null; } catch { return null; } };

@@ -1,6 +1,6 @@
 // Движок недели: часы, независимые события, законы призыва, проверка ответа мастера.
 // Чистые функции без sdk — тестируются локально (test/novel-engine.test.ts).
-import { SLOTS, TURNS_PER_SLOT, LAST_DAY, PLACES, PEOPLE, MEMORIES, EVENTS, IDLE, GO, AMBIENT, HINTS, NIGHT, NIGHT_AFFINITY } from "./world.js?v=f0d0c2b8";
+import { SLOTS, TURNS_PER_SLOT, LAST_DAY, PLACES, PEOPLE, MEMORIES, EVENTS, IDLE, GO, AMBIENT, HINTS, NIGHT, NIGHT_AFFINITY } from "./world.js?v=4c132036";
 
 export const GIRLS = Object.keys(PEOPLE).filter((k) => PEOPLE[k].girl);
 export const LOG = 40; // сколько строк истории хранит сохранение (мастеру уходят последние 12)
