@@ -15,15 +15,20 @@ if (inTelegram && location.host.endsWith(".tgcloud.ai")) {
 	const eng = await import("./engine/engine.js").catch(() => import("../tgcloud/lib/engine.js"));
 	const KEY = "week1";
 	const cloud = inTelegram && tg.isVersionAtLeast?.("6.9") ? tg.CloudStorage : null;
+	const local = () => { try { return JSON.parse(localStorage.getItem(KEY) ?? "null"); } catch { return null; } };
+	// облако Telegram отвечает не во всех клиентах (Desktop может молчать) — через 1,5 с берём сохранение с устройства
 	const load = () => new Promise((ok) => {
-		if (!cloud) return ok(JSON.parse(localStorage.getItem(KEY) ?? "null"));
-		cloud.getItem(KEY, (err, v) => ok(!err && v ? JSON.parse(v) : null));
+		if (!cloud) return ok(local());
+		const t = setTimeout(() => ok(local()), 1500);
+		try { cloud.getItem(KEY, (err, v) => { clearTimeout(t); try { ok(!err && v ? JSON.parse(v) : local()); } catch { ok(local()); } }); }
+		catch { clearTimeout(t); ok(local()); }
 	});
 	const save = (s) => {
 		// у облака Telegram 4096 знаков на значение: история сокращается, пока не влезет
 		let keep = { ...s }, json = JSON.stringify(keep);
 		while (json.length > 4000 && keep.log.length) { keep = { ...keep, log: keep.log.slice(1) }; json = JSON.stringify(keep); }
-		if (cloud) cloud.setItem(KEY, json); else localStorage.setItem(KEY, json);
+		try { localStorage.setItem(KEY, json); } catch {}
+		try { cloud?.setItem(KEY, json); } catch {}
 	};
 	let st = null;
 	const turn = (text) => {
