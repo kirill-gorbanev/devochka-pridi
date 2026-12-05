@@ -5,6 +5,7 @@ const tg = window.Telegram?.WebApp;
 const inTelegram = Boolean(tg?.initData);
 const $ = (id) => document.getElementById(id);
 const CHANNEL = "https://t.me/devochka_pridi";
+const PRIVATE = "https://t.me/+cD9_Zdz7rPs0MWNi"; // приватка 18+ (платная ссылка-подписка — заменить здесь)
 const MASTER = "https://devochka-pridi-master.devochka-pridi-master.workers.dev"; // адрес ИИ-мастера (Cloudflare Worker), пусто — новелла идёт без него
 if (inTelegram) { tg.ready(); tg.expand(); }
 
@@ -13,7 +14,7 @@ if (inTelegram && location.host.endsWith(".tgcloud.ai")) {
 	call = (name, input) => new Promise((ok, fail) => tg.Serverless.call(name, input, (err, res) => (err ? fail(err) : ok(res))));
 } else {
 	// движок рядом со страницей (сборка сайта кладёт его в engine/) или из исходников при локальном просмотре
-	const eng = await import("./engine/engine.js?v=10247047").catch(() => import("../tgcloud/lib/engine.js"));
+	const eng = await import("./engine/engine.js?v=f0d0c2b8").catch(() => import("../tgcloud/lib/engine.js"));
 	const KEY = "week1";
 	const cloud = inTelegram && tg.isVersionAtLeast?.("6.9") ? tg.CloudStorage : null;
 	const parse = (v) => { try { return v ? JSON.parse(v) : null; } catch { return null; } };
@@ -47,7 +48,7 @@ if (inTelegram && location.host.endsWith(".tgcloud.ai")) {
 	let st = null;
 	const turn = async (text) => {
 		const { state, events, act } = eng.step(st, text); st = state;
-		const evBlocks = events.map((e) => ({ kind: "event", text: e.text, lost: e.lost }));
+		const evBlocks = events.map((e) => ({ kind: "event", text: e.text, lost: e.lost, private: e.private }));
 		const out = text ? await askMaster(st, events) : null;
 		if (out) {
 			const r = eng.applyMaster(st, out); st = r.state; save(st);
@@ -75,6 +76,7 @@ function add(kind, text, extra = {}) {
 	if (kind === "line") { extra.who = extra.who[0].toUpperCase() + extra.who.slice(1); el.dataset.who = extra.who; el.innerHTML = "<b></b><span></span>"; el.querySelector("b").textContent = extra.who; el.querySelector("span").textContent = text; }
 	else el.textContent = text;
 	if (extra.lost) { const l = document.createElement("span"); l.className = "lost"; l.textContent = extra.lost; el.append(l); }
+	if (extra.private) el.append(privateLink("Эта ночь — в приватке 18+"));
 	$("story").append(el);
 	el.scrollIntoView({ behavior: "smooth", block: "end" });
 	return el;
@@ -88,6 +90,14 @@ function render(r) {
 	if (r.view.ended) end(r.view);
 }
 
+// ссылка в приватку: внутри Telegram открывается как канал, не уводя из новеллы в браузер
+function privateLink(text) {
+	const a = document.createElement("a");
+	a.className = "private"; a.href = PRIVATE; a.textContent = text;
+	a.onclick = (e) => { if (inTelegram) { e.preventDefault(); tg.openTelegramLink(PRIVATE); } };
+	return a;
+}
+
 function end(v) {
 	$("say").hidden = true;
 	const el = document.createElement("div");
@@ -95,7 +105,8 @@ function end(v) {
 	el.innerHTML = `<h2>Конец главы 1</h2><p></p><a href="${CHANNEL}">Что дальше — в канале</a><button type="button">Прожить неделю заново</button>`;
 	el.querySelector("p").textContent = v.leader ? `Ближе всех к тебе стала ${v.leader}.` : "Ты остался один.";
 	el.querySelector("a").onclick = (e) => { if (inTelegram) { e.preventDefault(); tg.openTelegramLink(CHANNEL); } };
-	el.querySelector("button").onclick = () => { $("story").replaceChildren(); $("say").hidden = false; begin(true); };
+	el.querySelector("button").onclick = restart;
+	el.querySelector("a").after(privateLink("Глава 2 и откровенные сцены — в приватке 18+"));
 	$("story").append(el);
 	el.scrollIntoView({ behavior: "smooth" });
 }
@@ -114,6 +125,19 @@ async function say(text) {
 	catch (e) { add("event", "Связь с миром оборвалась. Попробуй ещё раз."); console.warn(e); }
 	finally { wait.remove(); lock(false); }
 }
+
+function restart() { $("story").replaceChildren(); $("say").hidden = false; begin(true); }
+
+// ⋯ — редкое: начать неделю заново (когда хочешь прожить её иначе); с подтверждением, прогресс стирается
+const ASK = "Когда хочешь прожить неделю иначе: с первого утра, все девушки ещё в своих мирах. Нынешняя неделя сотрётся.";
+$("more").onclick = () => {
+	if (busy) return;
+	if (inTelegram && tg.showPopup) tg.showPopup({ title: "Начать неделю заново?", message: ASK,
+		buttons: [{ id: "reset", type: "destructive", text: "Начать заново" }, { type: "cancel" }] }, (id) => id === "reset" && restart());
+	else if (confirm(`Начать неделю заново?
+
+${ASK}`)) restart();
+};
 
 async function begin(reset = false) {
 	lock(true);

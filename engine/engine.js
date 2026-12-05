@@ -1,6 +1,6 @@
 // Движок недели: часы, независимые события, законы призыва, проверка ответа мастера.
 // Чистые функции без sdk — тестируются локально (test/novel-engine.test.ts).
-import { SLOTS, TURNS_PER_SLOT, LAST_DAY, PLACES, PEOPLE, MEMORIES, EVENTS, IDLE, GO, AMBIENT, HINTS } from "./world.js?v=10247047";
+import { SLOTS, TURNS_PER_SLOT, LAST_DAY, PLACES, PEOPLE, MEMORIES, EVENTS, IDLE, GO, AMBIENT, HINTS, NIGHT, NIGHT_AFFINITY } from "./world.js?v=f0d0c2b8";
 
 export const GIRLS = Object.keys(PEOPLE).filter((k) => PEOPLE[k].girl);
 export const LOG = 40; // сколько строк истории хранит сохранение (мастеру уходят последние 12)
@@ -73,6 +73,12 @@ export function step(prev, input) {
 		if (s.ended || s.fired.includes(ev.id) || ev.day * 10 + ev.slot > at(s)) continue;
 		if (ev.need && !ev.need.every((p) => s.present.includes(p))) { s.fired.push(ev.id); continue; }
 		events.push(apply(s, ev));
+	}
+	// ночь с той, кто стала ближе всех — одна за ночь, каждая один раз; дальше — в приватке
+	if (!s.ended && s.slot === 3) {
+		const g = GIRLS.filter((x) => s.present.includes(x) && s.affinity[x] >= NIGHT_AFFINITY && !s.fired.includes(`ночь_${x}`))
+			.sort((a, b) => s.affinity[b] - s.affinity[a])[0];
+		if (g) { s.fired.push(`ночь_${g}`); s.place = "спальня"; events.push({ id: `ночь_${g}`, text: NIGHT[g], lost: null, private: true }); }
 	}
 	if (s.day > LAST_DAY) s.ended = true;
 	for (const e of events) s.log.push({ who: "событие", text: e.text });
