@@ -7,6 +7,9 @@ const $ = (id) => document.getElementById(id);
 const CHANNEL = "https://t.me/devochka_pridi";
 const PRIVATE = "https://t.me/+tDH-j5eFEvAyZGYy"; // приватка 18+, платная ссылка-подписка 250 ⭐/мес
 const MASTER = "https://devochka-pridi-master.devochka-pridi-master.workers.dev"; // адрес ИИ-мастера (Cloudflare Worker), пусто — новелла идёт без него
+// версия 18+ для подписчиков приватки: та же новелла, открытая по ссылке …/play?startapp=18 — без рекламы, мастер откровеннее
+const ADULT = tg?.initDataUnsafe?.start_param === "18" || new URLSearchParams(location.search).get("tgWebAppStartParam") === "18";
+if (ADULT) document.title = "Девочка, приди · 18+";
 if (inTelegram) { tg.ready(); tg.expand(); }
 
 let call;
@@ -14,8 +17,8 @@ if (inTelegram && location.host.endsWith(".tgcloud.ai")) {
 	call = (name, input) => new Promise((ok, fail) => tg.Serverless.call(name, input, (err, res) => (err ? fail(err) : ok(res))));
 } else {
 	// движок рядом со страницей (сборка сайта кладёт его в engine/) или из исходников при локальном просмотре
-	const eng = await import("./engine/engine.js?v=7f214efc").catch(() => import("../tgcloud/lib/engine.js"));
-	const KEY = "week1";
+	const eng = await import("./engine/engine.js?v=a02e6a40").catch(() => import("../tgcloud/lib/engine.js"));
+	const KEY = ADULT ? "week1_18" : "week1"; // у версии 18+ своя неделя
 	const cloud = inTelegram && tg.isVersionAtLeast?.("6.9") ? tg.CloudStorage : null;
 	const parse = (v) => { try { return v ? JSON.parse(v) : null; } catch { return null; } };
 	const local = () => parse(localStorage.getItem(KEY));
@@ -40,7 +43,7 @@ if (inTelegram && location.host.endsWith(".tgcloud.ai")) {
 		if (!MASTER || !inTelegram) return null;
 		try {
 			const r = await fetch(MASTER, { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(25000),
-				body: JSON.stringify({ initData: tg.initData, state, events }) });
+				body: JSON.stringify({ initData: tg.initData, state, events, adult: ADULT }) });
 			const j = await r.json();
 			return j.out ?? (console.warn("мастер:", j.error), null);
 		} catch (e) { console.warn("мастер недоступен:", e); return null; }
@@ -76,7 +79,7 @@ function add(kind, text, extra = {}) {
 	if (kind === "line") { extra.who = extra.who[0].toUpperCase() + extra.who.slice(1); el.dataset.who = extra.who; el.innerHTML = "<b></b><span></span>"; el.querySelector("b").textContent = extra.who; el.querySelector("span").textContent = text; }
 	else el.textContent = text;
 	if (extra.lost) { const l = document.createElement("span"); l.className = "lost"; l.textContent = extra.lost; el.append(l); }
-	if (extra.private) el.append(privateLink(extra.private === true ? "Эта ночь — в приватке 18+" : extra.private));
+	if (extra.private && !ADULT) el.append(privateLink(extra.private === true ? "Эта ночь — в приватке 18+" : extra.private));
 	$("story").append(el);
 	el.scrollIntoView({ behavior: "smooth", block: "end" });
 	return el;
@@ -107,7 +110,7 @@ function end(v) {
 	el.querySelector("p").textContent = v.leader ? `Ближе всех к тебе стала ${v.leader}.` : "Ты остался один.";
 	el.querySelector("a").onclick = (e) => { if (inTelegram) { e.preventDefault(); tg.openTelegramLink(CHANNEL); } };
 	el.querySelector("button").onclick = restart;
-	el.querySelector("a").after(privateLink("Глава 2 и откровенные сцены — в приватке 18+"));
+	if (!ADULT) el.querySelector("a").after(privateLink("Глава 2 и откровенные сцены — в приватке 18+"));
 	$("story").append(el);
 	el.scrollIntoView({ behavior: "smooth" });
 }
@@ -136,7 +139,7 @@ const ADS = [
 ];
 let turns = 0;
 function remind(r) {
-	if (++turns % AD_EVERY || r.view.ended || !r.view.present.length || r.private || r.blocks.some((b) => b.private)) return;
+	if (ADULT || ++turns % AD_EVERY || r.view.ended || !r.view.present.length || r.private || r.blocks.some((b) => b.private)) return;
 	add("ad", ADS[(turns / AD_EVERY - 1) % ADS.length], { private: "Открыть приватку 18+" });
 }
 
@@ -153,8 +156,24 @@ $("more").onclick = () => {
 ${ASK}`)) restart();
 };
 
+// вход в версию 18+: только из Telegram и только подписчику приватки — иначе вместо игры дверь с подпиской
+async function allowed() {
+	if (!ADULT) return true;
+	if (!inTelegram || !MASTER) return false;
+	try {
+		const r = await fetch(MASTER, { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(15000),
+			body: JSON.stringify({ initData: tg.initData, adult: true, check: true }) });
+		return (await r.json()).member === true;
+	} catch { return false; }
+}
+
 async function begin(reset = false) {
 	lock(true);
+	if (!(await allowed())) {
+		$("say").hidden = true; $("clock").textContent = "18+";
+		add("event", "Эта версия — для подписчиков закрытого канала. Подпишись и открой её снова из канала.").append(privateLink("Подписаться на приватку 18+"));
+		return;
+	}
 	const wait = add("wait", "");
 	try { render(await call("start", reset ? { reset: true } : {})); }
 	catch (e) { add("event", "Мир не открылся. Закрой и открой новеллу ещё раз."); console.warn(e); }
