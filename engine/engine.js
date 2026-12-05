@@ -1,6 +1,6 @@
 // Движок недели: часы, независимые события, законы призыва, проверка ответа мастера.
 // Чистые функции без sdk — тестируются локально (test/novel-engine.test.ts).
-import { SLOTS, TURNS_PER_SLOT, LAST_DAY, PLACES, PEOPLE, MEMORIES, EVENTS, IDLE, GO, AMBIENT, HINTS } from "./world.js";
+import { SLOTS, TURNS_PER_SLOT, LAST_DAY, PLACES, PEOPLE, MEMORIES, EVENTS, IDLE, GO, AMBIENT, HINTS } from "./world.js?v=10247047";
 
 export const GIRLS = Object.keys(PEOPLE).filter((k) => PEOPLE[k].girl);
 export const LOG = 40; // сколько строк истории хранит сохранение (мастеру уходят последние 12)
@@ -39,7 +39,7 @@ export function step(prev, input) {
 	if (s.ended) return { state: s, events };
 	const text = String(input ?? "").trim().slice(0, 500);
 	if (text) s.log.push({ who: "тимур", text });
-	const act = { moved: null, slept: false };
+	const act = { moved: null, slept: false, restless: false };
 
 	// закон призыва: формула работает всегда, и всегда берёт цену
 	const trait = text && summonTrait(text);
@@ -54,7 +54,10 @@ export function step(prev, input) {
 	}
 
 	// действия, которые мир исполняет сам: сон сдвигает время, шаг переносит в другое место
-	if (text && !trait && /спать|сплю|усн|засн|вздремн|лечь|прилечь/i.test(text)) {
+	// спать — только вечером и ночью: днём сон не перематывает неделю
+	if (text && !trait && /спать|сплю|усн|засн|вздремн|лечь|прилечь/i.test(text) && s.slot < 2) {
+		act.restless = true;
+	} else if (text && !trait && /спать|сплю|усн|засн|вздремн|лечь|прилечь/i.test(text)) {
 		act.slept = true; s.place = "спальня"; s.turns = TURNS_PER_SLOT - 1;
 	} else if (text && !trait) {
 		const to = Object.keys(GO).find((p) => p !== s.place && GO[p].word.test(text));
@@ -103,14 +106,16 @@ export function choicesFor(s) {
 	const near = s.present.filter((p) => PEOPLE[p].girl);
 	const talk = near.length ? [`Поговорить с ${PEOPLE[near[(s.day + s.slot + s.turns) % near.length]].with}`] : ["Осмотреться"];
 	const ways = ["кухня", "балкон", "комната", "спальня", "крыша"].filter((p) => p !== s.place);
-	return [...talk, GO[ways[(s.day + s.slot) % ways.length]].to, "Лечь спать"];
+	const go = GO[ways[(s.day + s.slot) % ways.length]].to;
+	return [...talk, go, s.slot >= 2 ? "Лечь спать" : GO[ways[(s.day + s.slot + 1) % ways.length]].to];
 }
 
 // без ИИ: мир исполняет действие и отвечает местом, временем или голосом того, кто рядом
 export function fallback(s, input = "", quiet = false, act = {}) {
 	const choices = choicesFor(s);
 	if (!input || s.ended) return { narration: "", lines: [], choices };
-	if (act.slept) return { narration: quiet ? "" : "Ты проваливаешься в сон. Время идёт без тебя.", lines: [], choices };
+	if (act.restless) return { narration: "Спать не хочется: за окном белый день, а в голове слишком шумно.", lines: [], choices };
+	if (act.slept) return { narration: quiet ? "" : s.slot === 0 ? "Ты засыпаешь — и утро приходит слишком быстро." : "Ты ложишься. Сон не идёт, только тени ползут по потолку.", lines: [], choices };
 	if (quiet) return { narration: "", lines: [], choices };
 	const n = s.day * 7 + s.slot * 3 + s.turns;
 	const amb = AMBIENT[s.place] ?? [];

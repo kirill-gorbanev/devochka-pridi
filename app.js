@@ -13,7 +13,7 @@ if (inTelegram && location.host.endsWith(".tgcloud.ai")) {
 	call = (name, input) => new Promise((ok, fail) => tg.Serverless.call(name, input, (err, res) => (err ? fail(err) : ok(res))));
 } else {
 	// движок рядом со страницей (сборка сайта кладёт его в engine/) или из исходников при локальном просмотре
-	const eng = await import("./engine/engine.js").catch(() => import("../tgcloud/lib/engine.js"));
+	const eng = await import("./engine/engine.js?v=10247047").catch(() => import("../tgcloud/lib/engine.js"));
 	const KEY = "week1";
 	const cloud = inTelegram && tg.isVersionAtLeast?.("6.9") ? tg.CloudStorage : null;
 	const parse = (v) => { try { return v ? JSON.parse(v) : null; } catch { return null; } };
