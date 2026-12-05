@@ -1,10 +1,11 @@
 // Экран новеллы: лента истории, варианты, свободная речь.
-// На облаке Telegram (*.tgcloud.ai) ходы идут через Serverless с ИИ-мастером. На любом другом хостинге
-// (GitHub Pages, локально) — тот же движок прямо в браузере, без мастера; сохранение — в облаке Telegram у игрока.
+// На облаке Telegram (*.tgcloud.ai) ходы идут через Serverless. На любом другом хостинге (GitHub Pages, локально) — движок
+// прямо в браузере, ИИ-мастер — через Cloudflare Worker (MASTER); сохранение — на устройстве и в облаке Telegram у игрока.
 const tg = window.Telegram?.WebApp;
 const inTelegram = Boolean(tg?.initData);
 const $ = (id) => document.getElementById(id);
 const CHANNEL = "https://t.me/devochka_pridi";
+const MASTER = ""; // адрес ИИ-мастера (Cloudflare Worker), пусто — новелла идёт без него
 if (inTelegram) { tg.ready(); tg.expand(); }
 
 let call;
@@ -15,28 +16,48 @@ if (inTelegram && location.host.endsWith(".tgcloud.ai")) {
 	const eng = await import("./engine/engine.js").catch(() => import("../tgcloud/lib/engine.js"));
 	const KEY = "week1";
 	const cloud = inTelegram && tg.isVersionAtLeast?.("6.9") ? tg.CloudStorage : null;
-	const local = () => { try { return JSON.parse(localStorage.getItem(KEY) ?? "null"); } catch { return null; } };
+	const parse = (v) => { try { return v ? JSON.parse(v) : null; } catch { return null; } };
+	const local = () => parse(localStorage.getItem(KEY));
+	// дальше по неделе — то и берём; при равенстве — где история длиннее (на устройстве она полная, в облаке урезана)
+	const ahead = (a, b) => !b ? a : !a ? b : [a.day - b.day, a.slot - b.slot, a.turns - b.turns, a.log.length - b.log.length].find((d) => d !== 0) >= 0 ? a : b;
 	// облако Telegram отвечает не во всех клиентах (Desktop может молчать) — через 1,5 с берём сохранение с устройства
 	const load = () => new Promise((ok) => {
 		if (!cloud) return ok(local());
 		const t = setTimeout(() => ok(local()), 1500);
-		try { cloud.getItem(KEY, (err, v) => { clearTimeout(t); try { ok(!err && v ? JSON.parse(v) : local()); } catch { ok(local()); } }); }
+		try { cloud.getItem(KEY, (err, v) => { clearTimeout(t); ok(ahead(local(), err ? null : parse(v))); }); }
 		catch { clearTimeout(t); ok(local()); }
 	});
 	const save = (s) => {
+		try { localStorage.setItem(KEY, JSON.stringify(s)); } catch {}
 		// у облака Telegram 4096 знаков на значение: история сокращается, пока не влезет
 		let keep = { ...s }, json = JSON.stringify(keep);
 		while (json.length > 4000 && keep.log.length) { keep = { ...keep, log: keep.log.slice(1) }; json = JSON.stringify(keep); }
-		try { localStorage.setItem(KEY, json); } catch {}
 		try { cloud?.setItem(KEY, json); } catch {}
 	};
+	// ИИ-мастер (Cloudflare Worker): только из Telegram — посредник проверяет подпись игрока
+	const askMaster = async (state, events) => {
+		if (!MASTER || !inTelegram) return null;
+		try {
+			const r = await fetch(MASTER, { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(25000),
+				body: JSON.stringify({ initData: tg.initData, state, events }) });
+			const j = await r.json();
+			return j.out ?? (console.warn("мастер:", j.error), null);
+		} catch (e) { console.warn("мастер недоступен:", e); return null; }
+	};
 	let st = null;
-	const turn = (text) => {
+	const turn = async (text) => {
 		const { state, events, act } = eng.step(st, text); st = state;
+		const evBlocks = events.map((e) => ({ kind: "event", text: e.text, lost: e.lost }));
+		const out = text ? await askMaster(st, events) : null;
+		if (out) {
+			const r = eng.applyMaster(st, out); st = r.state; save(st);
+			return { blocks: [...evBlocks, ...(r.narration ? [{ kind: "narr", text: r.narration }] : []), ...r.lines.map((l) => ({ kind: "line", who: l.who, text: l.text }))],
+				choices: st.ended ? [] : r.choices.length ? r.choices : eng.choicesFor(st), view: eng.view(st) };
+		}
 		const fb = eng.fallback(st, text, events.length > 0, act);
 		if (fb.narration) st.log.push({ who: "мастер", text: fb.narration });
 		save(st);
-		return { blocks: [...events.map((e) => ({ kind: "event", text: e.text, lost: e.lost })), ...(fb.narration ? [{ kind: "narr", text: fb.narration }] : [])], choices: fb.choices, view: eng.view(st) };
+		return { blocks: [...evBlocks, ...(fb.narration ? [{ kind: "narr", text: fb.narration }] : [])], choices: fb.choices, view: eng.view(st) };
 	};
 	const kindOf = (w) => (w === "тимур" ? "me" : w === "событие" ? "event" : w === "мастер" ? "narr" : "line");
 	call = async (name, input) => {
@@ -44,14 +65,14 @@ if (inTelegram && location.host.endsWith(".tgcloud.ai")) {
 		const old = input?.reset ? null : await load();
 		if (!old) { st = eng.newState(); return turn(""); }
 		st = old;
-		return { blocks: st.log.slice(-6).map((l) => ({ kind: kindOf(l.who), who: l.who, text: l.text })), choices: st.ended ? [] : eng.fallback(st).choices, view: eng.view(st) };
+		return { blocks: st.log.map((l) => ({ kind: kindOf(l.who), who: l.who, text: l.text })), choices: eng.choicesFor(st), view: eng.view(st) };
 	};
 }
 
 function add(kind, text, extra = {}) {
 	const el = document.createElement("div");
 	el.className = kind;
-	if (kind === "line") { el.dataset.who = extra.who; el.innerHTML = "<b></b><span></span>"; el.querySelector("b").textContent = extra.who; el.querySelector("span").textContent = text; }
+	if (kind === "line") { extra.who = extra.who[0].toUpperCase() + extra.who.slice(1); el.dataset.who = extra.who; el.innerHTML = "<b></b><span></span>"; el.querySelector("b").textContent = extra.who; el.querySelector("span").textContent = text; }
 	else el.textContent = text;
 	if (extra.lost) { const l = document.createElement("span"); l.className = "lost"; l.textContent = extra.lost; el.append(l); }
 	$("story").append(el);

@@ -3,6 +3,7 @@
 import { SLOTS, TURNS_PER_SLOT, LAST_DAY, PLACES, PEOPLE, MEMORIES, EVENTS, IDLE, GO, AMBIENT, HINTS } from "./world.js";
 
 export const GIRLS = Object.keys(PEOPLE).filter((k) => PEOPLE[k].girl);
+export const LOG = 40; // сколько строк истории хранит сохранение (мастеру уходят последние 12)
 const at = (s) => s.day * 10 + s.slot;
 
 export function newState() {
@@ -72,7 +73,7 @@ export function step(prev, input) {
 	}
 	if (s.day > LAST_DAY) s.ended = true;
 	for (const e of events) s.log.push({ who: "событие", text: e.text });
-	s.log = s.log.slice(-16);
+	s.log = s.log.slice(-LOG);
 	return { state: s, events, act };
 }
 
@@ -92,7 +93,7 @@ export function applyMaster(prev, out) {
 	const choices = (Array.isArray(o.choices) ? o.choices : []).filter((c) => typeof c === "string" && c.trim()).slice(0, 3).map((c) => c.slice(0, 80));
 	if (narration) s.log.push({ who: "мастер", text: narration });
 	for (const l of lines) s.log.push(l);
-	s.log = s.log.slice(-16);
+	s.log = s.log.slice(-LOG);
 	return { state: s, narration, lines, choices };
 }
 
