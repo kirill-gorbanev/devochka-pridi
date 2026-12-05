@@ -1,6 +1,6 @@
 // Движок недели: часы, независимые события, законы призыва, проверка ответа мастера.
 // Чистые функции без sdk — тестируются локально (test/novel-engine.test.ts).
-import { SLOTS, TURNS_PER_SLOT, LAST_DAY, PLACES, PEOPLE, MEMORIES, EVENTS, IDLE, GO, AMBIENT, HINTS, NIGHT, NIGHT_AFFINITY } from "./world.js?v=4c132036";
+import { SLOTS, TURNS_PER_SLOT, LAST_DAY, PLACES, PEOPLE, MEMORIES, EVENTS, IDLE, GO, AMBIENT, HINTS, NIGHT, NIGHT_AFFINITY } from "./world.js?v=7f214efc";
 
 export const GIRLS = Object.keys(PEOPLE).filter((k) => PEOPLE[k].girl);
 export const LOG = 40; // сколько строк истории хранит сохранение (мастеру уходят последние 12)
@@ -86,14 +86,27 @@ export function step(prev, input) {
 	return { state: s, events, act };
 }
 
+// два описания — одно и то же, если больше половины значимых слов общие
+const words = (t) => new Set(String(t).toLowerCase().match(/[а-яёa-z]{4,}/g) ?? []);
+export function alike(a, b) {
+	const x = words(a), y = words(b);
+	if (x.size < 4 || y.size < 4) return false;
+	let n = 0; for (const w of x) if (y.has(w)) n++;
+	return n / Math.min(x.size, y.size) > 0.6;
+}
+
 // Ответ мастера (ИИ) → только то, что не нарушает мир: говорят присутствующие, места из списка, симпатия по чуть-чуть.
 export function applyMaster(prev, out) {
 	const s = structuredClone(prev);
 	const o = out && typeof out === "object" ? out : {};
-	const narration = typeof o.narration === "string" ? o.narration.slice(0, 900) : "";
+	let narration = typeof o.narration === "string" ? o.narration.slice(0, 900) : "";
+	// мастер повторил своё прошлое описание — оно не показывается второй раз
+	if (s.log.filter((l) => l.who === "мастер").slice(-3).some((l) => alike(l.text, narration))) narration = "";
 	const lines = (Array.isArray(o.lines) ? o.lines : [])
 		.filter((l) => l && s.present.includes(String(l.who).toLowerCase()) && typeof l.text === "string")
-		.slice(0, 4).map((l) => ({ who: String(l.who).toLowerCase(), text: l.text.slice(0, 400) }));
+		.slice(0, 4).map((l) => ({ who: String(l.who).toLowerCase(), text: l.text.slice(0, 400) }))
+		// реплика, которую этот персонаж только что говорил, второй раз не звучит
+		.filter((l) => !s.log.slice(-8).some((p) => p.who === l.who && (p.text === l.text || alike(p.text, l.text))));
 	for (const [g, d] of Object.entries(o.affinity ?? {})) {
 		const k = g.toLowerCase();
 		if (k in s.affinity && s.met.includes(k) && Number.isFinite(+d)) s.affinity[k] += Math.max(-2, Math.min(2, Math.round(+d)));
@@ -103,7 +116,9 @@ export function applyMaster(prev, out) {
 	if (narration) s.log.push({ who: "мастер", text: narration });
 	for (const l of lines) s.log.push(l);
 	s.log = s.log.slice(-LOG);
-	return { state: s, narration, lines, choices };
+	// порог близости: дальше — в приватке; только когда рядом девушка
+	const priv = o.private === true && s.present.some((p) => PEOPLE[p].girl);
+	return { state: s, narration, lines, choices, private: priv };
 }
 
 // без ИИ: события идут, герой говорит, мир молчит — но неделя всё равно проживается

@@ -14,7 +14,7 @@ if (inTelegram && location.host.endsWith(".tgcloud.ai")) {
 	call = (name, input) => new Promise((ok, fail) => tg.Serverless.call(name, input, (err, res) => (err ? fail(err) : ok(res))));
 } else {
 	// движок рядом со страницей (сборка сайта кладёт его в engine/) или из исходников при локальном просмотре
-	const eng = await import("./engine/engine.js?v=4c132036").catch(() => import("../tgcloud/lib/engine.js"));
+	const eng = await import("./engine/engine.js?v=7f214efc").catch(() => import("../tgcloud/lib/engine.js"));
 	const KEY = "week1";
 	const cloud = inTelegram && tg.isVersionAtLeast?.("6.9") ? tg.CloudStorage : null;
 	const parse = (v) => { try { return v ? JSON.parse(v) : null; } catch { return null; } };
@@ -53,7 +53,7 @@ if (inTelegram && location.host.endsWith(".tgcloud.ai")) {
 		if (out) {
 			const r = eng.applyMaster(st, out); st = r.state; save(st);
 			return { blocks: [...evBlocks, ...(r.narration ? [{ kind: "narr", text: r.narration }] : []), ...r.lines.map((l) => ({ kind: "line", who: l.who, text: l.text }))],
-				choices: st.ended ? [] : r.choices.length ? r.choices : eng.choicesFor(st), view: eng.view(st) };
+				choices: st.ended ? [] : r.choices.length ? r.choices : eng.choicesFor(st), view: eng.view(st), private: r.private };
 		}
 		const fb = eng.fallback(st, text, events.length > 0, act);
 		if (fb.narration) st.log.push({ who: "мастер", text: fb.narration });
@@ -76,13 +76,14 @@ function add(kind, text, extra = {}) {
 	if (kind === "line") { extra.who = extra.who[0].toUpperCase() + extra.who.slice(1); el.dataset.who = extra.who; el.innerHTML = "<b></b><span></span>"; el.querySelector("b").textContent = extra.who; el.querySelector("span").textContent = text; }
 	else el.textContent = text;
 	if (extra.lost) { const l = document.createElement("span"); l.className = "lost"; l.textContent = extra.lost; el.append(l); }
-	if (extra.private) el.append(privateLink("Эта ночь — в приватке 18+"));
+	if (extra.private) el.append(privateLink(extra.private === true ? "Эта ночь — в приватке 18+" : extra.private));
 	$("story").append(el);
 	el.scrollIntoView({ behavior: "smooth", block: "end" });
 	return el;
 }
 
 function render(r) {
+	if (r.private && r.blocks.length) r.blocks[r.blocks.length - 1].private ??= "Продолжение — в приватке 18+";
 	for (const b of r.blocks) add(b.kind === "line" && b.who === "тимур" ? "me" : b.kind, b.text, b);
 	$("clock").textContent = r.view.clock;
 	$("place").textContent = [r.view.place, ...r.view.present].join(" · ");
@@ -121,9 +122,22 @@ async function say(text) {
 	add("me", text);
 	lock(true);
 	const wait = add("wait", "");
-	try { render(await call("turn", { text })); }
+	try { const r = await call("turn", { text }); render(r); remind(r); }
 	catch (e) { add("event", "Связь с миром оборвалась. Попробуй ещё раз."); console.warn(e); }
 	finally { wait.remove(); lock(false); }
+}
+
+// напоминание о приватке: раз в AD_EVERY ходов, когда рядом уже есть девушка и на этом ходу ссылки ещё не было
+const AD_EVERY = 8;
+const ADS = [
+	"То, что здесь обрывается на пороге спальни, в закрытом канале идёт дальше: кадр и продолжение ночи.",
+	"В закрытом канале — ночи с Рикой, Саной и Изольдой и откровенные кадры, которым здесь не место.",
+	"Хочешь увидеть их ближе? Откровенные сцены этой истории лежат в закрытом канале.",
+];
+let turns = 0;
+function remind(r) {
+	if (++turns % AD_EVERY || r.view.ended || !r.view.present.length || r.private || r.blocks.some((b) => b.private)) return;
+	add("ad", ADS[(turns / AD_EVERY - 1) % ADS.length], { private: "Открыть приватку 18+" });
 }
 
 function restart() { $("story").replaceChildren(); $("say").hidden = false; begin(true); }
