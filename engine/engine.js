@@ -1,0 +1,109 @@
+// Движок недели: часы, независимые события, законы призыва, проверка ответа мастера.
+// Чистые функции без sdk — тестируются локально (test/novel-engine.test.ts).
+import { SLOTS, TURNS_PER_SLOT, LAST_DAY, PLACES, PEOPLE, MEMORIES, EVENTS, IDLE } from "./world.js";
+
+export const GIRLS = Object.keys(PEOPLE).filter((k) => PEOPLE[k].girl);
+const at = (s) => s.day * 10 + s.slot;
+
+export function newState() {
+	return { day: 1, slot: 0, turns: 0, place: "комната", present: [], met: [], affinity: Object.fromEntries(GIRLS.map((g) => [g, 0])),
+		fired: [], lost: [], log: [], ended: false };
+}
+
+// формула призыва в речи игрока → признак или null
+export function summonTrait(text) {
+	const m = String(text).match(/девочк\S*[\s,-]+(.+?)[\s,]+приди/i);
+	return m ? m[1].trim() : null;
+}
+
+function loseMemory(s) {
+	const m = MEMORIES[s.lost.length];
+	if (m) s.lost.push(m);
+	return m;
+}
+
+function apply(s, ev) {
+	s.fired.push(ev.id);
+	if (ev.place) s.place = ev.place;
+	for (const p of ev.enter ?? []) { if (!s.present.includes(p)) s.present.push(p); if (!s.met.includes(p)) s.met.push(p); }
+	for (const p of ev.leave ?? []) s.present = s.present.filter((x) => x !== p);
+	const lost = ev.summon ? loseMemory(s) : null;
+	if (ev.end) s.ended = true;
+	return { id: ev.id, text: ev.text, lost };
+}
+
+// Ход игрока: записать речь, сдвинуть часы, сработать призыв и события. → { state, events: [{id, text, lost}] }
+export function step(prev, input) {
+	const s = structuredClone(prev), events = [];
+	if (s.ended) return { state: s, events };
+	const text = String(input ?? "").trim().slice(0, 500);
+	if (text) s.log.push({ who: "тимур", text });
+
+	// закон призыва: формула работает всегда, и всегда берёт цену
+	const trait = text && summonTrait(text);
+	if (trait) {
+		const girl = GIRLS.find((g) => PEOPLE[g].trait.test(trait));
+		if (girl && !s.met.includes(girl)) {
+			const ev = EVENTS.find((e) => e.id === girl);
+			events.push(apply(s, { ...ev, place: s.place, text: `Воздух рвётся, как мокрая ткань. Ты сказал это вслух — и теперь перед тобой ${PEOPLE[girl].name}.` }));
+		} else if (!girl) {
+			events.push({ id: "пустой_призыв", text: "Воздух дрогнул и опал. Никто не пришёл. Только в голове стало чуть пустее.", lost: loseMemory(s) });
+		}
+	}
+
+	// часы
+	if (text && ++s.turns >= TURNS_PER_SLOT) {
+		s.turns = 0;
+		if (++s.slot >= SLOTS.length) { s.slot = 0; s.day++; }
+	}
+	// независимые события — по часам, без спроса
+	for (const ev of EVENTS) {
+		if (s.ended || s.fired.includes(ev.id) || ev.day * 10 + ev.slot > at(s)) continue;
+		if (ev.need && !ev.need.every((p) => s.present.includes(p))) { s.fired.push(ev.id); continue; }
+		events.push(apply(s, ev));
+	}
+	if (s.day > LAST_DAY) s.ended = true;
+	for (const e of events) s.log.push({ who: "событие", text: e.text });
+	s.log = s.log.slice(-16);
+	return { state: s, events };
+}
+
+// Ответ мастера (ИИ) → только то, что не нарушает мир: говорят присутствующие, места из списка, симпатия по чуть-чуть.
+export function applyMaster(prev, out) {
+	const s = structuredClone(prev);
+	const o = out && typeof out === "object" ? out : {};
+	const narration = typeof o.narration === "string" ? o.narration.slice(0, 900) : "";
+	const lines = (Array.isArray(o.lines) ? o.lines : [])
+		.filter((l) => l && s.present.includes(String(l.who).toLowerCase()) && typeof l.text === "string")
+		.slice(0, 4).map((l) => ({ who: String(l.who).toLowerCase(), text: l.text.slice(0, 400) }));
+	for (const [g, d] of Object.entries(o.affinity ?? {})) {
+		const k = g.toLowerCase();
+		if (k in s.affinity && s.met.includes(k) && Number.isFinite(+d)) s.affinity[k] += Math.max(-2, Math.min(2, Math.round(+d)));
+	}
+	if (typeof o.place === "string" && o.place.toLowerCase() in PLACES) s.place = o.place.toLowerCase();
+	const choices = (Array.isArray(o.choices) ? o.choices : []).filter((c) => typeof c === "string" && c.trim()).slice(0, 3).map((c) => c.slice(0, 80));
+	if (narration) s.log.push({ who: "мастер", text: narration });
+	for (const l of lines) s.log.push(l);
+	s.log = s.log.slice(-16);
+	return { state: s, narration, lines, choices };
+}
+
+// без ИИ: события идут, герой говорит, мир молчит — но неделя всё равно проживается
+export function fallback(s, input = "", quiet = false) {
+	const near = s.present.filter((p) => PEOPLE[p].girl);
+	const choices = s.ended ? [] : [near.length ? `Поговорить с ${PEOPLE[near[(s.day + s.slot) % near.length]].with}` : "Осмотреться", "Выйти на балкон", "Лечь спать"];
+	if (!input || quiet || s.ended) return { narration: "", lines: [], choices };
+	if (/осмотр|огляд/i.test(input)) return { narration: `Ты осматриваешься: ${PLACES[s.place]}.`, lines: [], choices };
+	const who = s.present.length ? s.present[(s.day * 4 + s.slot + s.turns) % s.present.length] : null;
+	const pool = who && IDLE[who];
+	return { narration: pool ? pool[(s.day + s.turns + s.slot) % pool.length] : "Тишина. Где-то за стеной работает телевизор.", lines: [], choices };
+}
+
+export const clock = (s) => `День ${Math.min(s.day, LAST_DAY)} · ${SLOTS[s.slot]}`;
+export const leader = (s) => GIRLS.filter((g) => s.met.includes(g)).sort((a, b) => s.affinity[b] - s.affinity[a])[0] ?? null;
+
+// что видит экран
+export function view(s) {
+	return { clock: clock(s), place: s.place, present: s.present.map((p) => PEOPLE[p].name), lost: s.lost, ended: s.ended,
+		leader: s.ended && leader(s) ? PEOPLE[leader(s)].name : null };
+}
