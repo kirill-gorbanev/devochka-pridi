@@ -5,7 +5,7 @@ const tg = window.Telegram?.WebApp;
 const inTelegram = Boolean(tg?.initData);
 const $ = (id) => document.getElementById(id);
 const CHANNEL = "https://t.me/devochka_pridi";
-const MASTER = ""; // адрес ИИ-мастера (Cloudflare Worker), пусто — новелла идёт без него
+const MASTER = "https://devochka-pridi-master.devochka-pridi-master.workers.dev"; // адрес ИИ-мастера (Cloudflare Worker), пусто — новелла идёт без него
 if (inTelegram) { tg.ready(); tg.expand(); }
 
 let call;
