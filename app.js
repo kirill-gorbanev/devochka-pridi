@@ -32,8 +32,8 @@ if (inTelegram && location.host.endsWith(".tgcloud.ai")) {
 	};
 	let st = null;
 	const turn = (text) => {
-		const { state, events } = eng.step(st, text); st = state;
-		const fb = eng.fallback(st, text, events.length > 0);
+		const { state, events, act } = eng.step(st, text); st = state;
+		const fb = eng.fallback(st, text, events.length > 0, act);
 		if (fb.narration) st.log.push({ who: "мастер", text: fb.narration });
 		save(st);
 		return { blocks: [...events.map((e) => ({ kind: "event", text: e.text, lost: e.lost })), ...(fb.narration ? [{ kind: "narr", text: fb.narration }] : [])], choices: fb.choices, view: eng.view(st) };

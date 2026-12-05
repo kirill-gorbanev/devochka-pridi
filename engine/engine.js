@@ -1,6 +1,6 @@
 // Движок недели: часы, независимые события, законы призыва, проверка ответа мастера.
 // Чистые функции без sdk — тестируются локально (test/novel-engine.test.ts).
-import { SLOTS, TURNS_PER_SLOT, LAST_DAY, PLACES, PEOPLE, MEMORIES, EVENTS, IDLE } from "./world.js";
+import { SLOTS, TURNS_PER_SLOT, LAST_DAY, PLACES, PEOPLE, MEMORIES, EVENTS, IDLE, GO, AMBIENT, HINTS } from "./world.js";
 
 export const GIRLS = Object.keys(PEOPLE).filter((k) => PEOPLE[k].girl);
 const at = (s) => s.day * 10 + s.slot;
@@ -38,6 +38,7 @@ export function step(prev, input) {
 	if (s.ended) return { state: s, events };
 	const text = String(input ?? "").trim().slice(0, 500);
 	if (text) s.log.push({ who: "тимур", text });
+	const act = { moved: null, slept: false };
 
 	// закон призыва: формула работает всегда, и всегда берёт цену
 	const trait = text && summonTrait(text);
@@ -51,6 +52,13 @@ export function step(prev, input) {
 		}
 	}
 
+	// действия, которые мир исполняет сам: сон сдвигает время, шаг переносит в другое место
+	if (text && !trait && /спать|сплю|усн|засн|вздремн|лечь|прилечь/i.test(text)) {
+		act.slept = true; s.place = "спальня"; s.turns = TURNS_PER_SLOT - 1;
+	} else if (text && !trait) {
+		const to = Object.keys(GO).find((p) => p !== s.place && GO[p].word.test(text));
+		if (to) { s.place = to; act.moved = to; }
+	}
 	// часы
 	if (text && ++s.turns >= TURNS_PER_SLOT) {
 		s.turns = 0;
@@ -65,7 +73,7 @@ export function step(prev, input) {
 	if (s.day > LAST_DAY) s.ended = true;
 	for (const e of events) s.log.push({ who: "событие", text: e.text });
 	s.log = s.log.slice(-16);
-	return { state: s, events };
+	return { state: s, events, act };
 }
 
 // Ответ мастера (ИИ) → только то, что не нарушает мир: говорят присутствующие, места из списка, симпатия по чуть-чуть.
@@ -89,14 +97,29 @@ export function applyMaster(prev, out) {
 }
 
 // без ИИ: события идут, герой говорит, мир молчит — но неделя всё равно проживается
-export function fallback(s, input = "", quiet = false) {
+export function choicesFor(s) {
+	if (s.ended) return [];
 	const near = s.present.filter((p) => PEOPLE[p].girl);
-	const choices = s.ended ? [] : [near.length ? `Поговорить с ${PEOPLE[near[(s.day + s.slot) % near.length]].with}` : "Осмотреться", "Выйти на балкон", "Лечь спать"];
-	if (!input || quiet || s.ended) return { narration: "", lines: [], choices };
+	const talk = near.length ? [`Поговорить с ${PEOPLE[near[(s.day + s.slot + s.turns) % near.length]].with}`] : ["Осмотреться"];
+	const ways = ["кухня", "балкон", "комната", "спальня", "крыша"].filter((p) => p !== s.place);
+	return [...talk, GO[ways[(s.day + s.slot) % ways.length]].to, "Лечь спать"];
+}
+
+// без ИИ: мир исполняет действие и отвечает местом, временем или голосом того, кто рядом
+export function fallback(s, input = "", quiet = false, act = {}) {
+	const choices = choicesFor(s);
+	if (!input || s.ended) return { narration: "", lines: [], choices };
+	if (act.slept) return { narration: quiet ? "" : "Ты проваливаешься в сон. Время идёт без тебя.", lines: [], choices };
+	if (quiet) return { narration: "", lines: [], choices };
+	const n = s.day * 7 + s.slot * 3 + s.turns;
+	const amb = AMBIENT[s.place] ?? [];
+	if (act.moved) return { narration: `${GO[act.moved].at}. ${amb[n % amb.length] ?? PLACES[act.moved]}`, lines: [], choices };
 	if (/осмотр|огляд/i.test(input)) return { narration: `Ты осматриваешься: ${PLACES[s.place]}.`, lines: [], choices };
-	const who = s.present.length ? s.present[(s.day * 4 + s.slot + s.turns) % s.present.length] : null;
-	const pool = who && IDLE[who];
-	return { narration: pool ? pool[(s.day + s.turns + s.slot) % pool.length] : "Тишина. Где-то за стеной работает телевизор.", lines: [], choices };
+	const who = s.present.length ? s.present[n % s.present.length] : null;
+	if (who && IDLE[who]) return { narration: IDLE[who][n % IDLE[who].length], lines: [], choices };
+	// один: день 1 — мир наводит на формулу, дальше — живёт своими звуками
+	const pool = s.met.length === 0 ? [...amb, ...HINTS] : amb;
+	return { narration: pool[n % pool.length] ?? "Тишина.", lines: [], choices };
 }
 
 export const clock = (s) => `День ${Math.min(s.day, LAST_DAY)} · ${SLOTS[s.slot]}`;
